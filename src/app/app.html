@@ -27,7 +27,7 @@
           <h2>Generează arhiva ZIP</h2>
           <p>Câmpurile marcate cu * sunt obligatorii.</p>
         </div>
-        <button class="primary-button" type="submit" [disabled]="generating()">
+        <button class="primary-button" type="submit" [disabled]="generating() || savingEntry()">
           {{ generating() ? 'Se generează…' : 'Generează arhiva ZIP' }}
         </button>
       </div>
@@ -189,6 +189,12 @@
     </form>
 
     <div class="tables-column">
+      @if (entryError() && !entryEdit() && !historyEntry()) {
+        <div class="alert alert-error" role="alert">{{ entryError() }}</div>
+      }
+      @if (entryStatus()) {
+        <p class="alert" role="status">{{ entryStatus() }}</p>
+      }
       <section class="panel">
         <div class="section-header">
           <div>
@@ -196,7 +202,13 @@
             <p>{{ borderouPage()?.totalElements ?? 0 }} înregistrări</p>
           </div>
           <div class="table-actions">
-            <button class="secondary-button" type="button" [disabled]="loadingBorderou()" (click)="loadBorderou(borderouPage()?.number ?? 0)">
+            <button class="secondary-button" type="button"
+                    [disabled]="savingEntry() || loadingBorderou() || exportingTable() !== null"
+                    [attr.aria-pressed]="archivedTables()['borderou'] === true"
+                    (click)="toggleArchive('borderou')">
+              Arhivă
+            </button>
+            <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingBorderou()" (click)="loadBorderou(borderouPage()?.number ?? 0)">
               Reîncarcă
             </button>
             <button class="secondary-button" type="button" [disabled]="exportingTable() !== null" (click)="exportBorderou()">
@@ -206,11 +218,11 @@
         </div>
 
         <div class="pagination">
-          <button type="button" [disabled]="loadingBorderou() || borderouPage()?.first !== false" (click)="loadBorderou((borderouPage()?.number ?? 1) - 1)">
+          <button type="button" [disabled]="savingEntry() || loadingBorderou() || borderouPage()?.first !== false" (click)="loadBorderou((borderouPage()?.number ?? 1) - 1)">
             Înapoi
           </button>
           <span>Pagina {{ (borderouPage()?.number ?? 0) + 1 }} / {{ borderouPage()?.totalPages || 1 }}</span>
-          <button type="button" [disabled]="loadingBorderou() || borderouPage()?.last !== false" (click)="loadBorderou((borderouPage()?.number ?? 0) + 1)">
+          <button type="button" [disabled]="savingEntry() || loadingBorderou() || borderouPage()?.last !== false" (click)="loadBorderou((borderouPage()?.number ?? 0) + 1)">
             Înainte
           </button>
         </div>
@@ -222,12 +234,13 @@
                 @for (column of borderouColumns; track column.key) {
                   <th>{{ column.label }}</th>
                 }
+                <th scope="col">Acțiuni</th>
               </tr>
             </thead>
             <tbody>
               @if (loadingBorderou() && !borderouPage()) {
                 <tr>
-                  <td [attr.colspan]="borderouColumns.length">Se încarcă…</td>
+                  <td [attr.colspan]="borderouColumns.length + 1">Se încarcă…</td>
                 </tr>
               } @else {
                 @for (row of borderouPage()?.content ?? []; track row.id) {
@@ -235,10 +248,21 @@
                     @for (column of borderouColumns; track column.key) {
                       <td>{{ getCellValue(row, column.key) }}</td>
                     }
+                    <td>
+                      <div class="row-actions">
+                        @if (row.archivedAt) {
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingBorderou() || generating()" (click)="restoreEntry('borderou', row)">Restaurează</button>
+                        } @else {
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingBorderou() || generating()" (click)="editEntry('borderou', row)">Editează</button>
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingBorderou() || generating()" (click)="archiveEntry('borderou', row)">Arhivează</button>
+                        }
+                        <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingBorderou() || generating()" (click)="openHistory('borderou', row)">Istoric</button>
+                      </div>
+                    </td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td [attr.colspan]="borderouColumns.length">Momentan, borderoul nu conține înregistrări.</td>
+                    <td [attr.colspan]="borderouColumns.length + 1">{{ archivedTables()['borderou'] ? 'Arhiva este goală.' : 'Momentan, borderoul nu conține înregistrări.' }}</td>
                   </tr>
                 }
               }
@@ -254,7 +278,13 @@
             <p>{{ registryPage()?.totalElements ?? 0 }} înregistrări</p>
           </div>
           <div class="table-actions">
-            <button class="secondary-button" type="button" [disabled]="loadingRegistry()" (click)="loadRegistry(registryPage()?.number ?? 'last')">
+            <button class="secondary-button" type="button"
+                    [disabled]="savingEntry() || loadingRegistry() || exportingTable() !== null"
+                    [attr.aria-pressed]="archivedTables()['registry'] === true"
+                    (click)="toggleArchive('registry')">
+              Arhivă
+            </button>
+            <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingRegistry()" (click)="loadRegistry(registryPage()?.number ?? 'last')">
               Reîncarcă
             </button>
             <button class="secondary-button" type="button" [disabled]="exportingTable() !== null" (click)="exportRegistry()">
@@ -264,11 +294,11 @@
         </div>
 
         <div class="pagination">
-          <button type="button" [disabled]="loadingRegistry() || registryPage()?.first !== false" (click)="loadRegistry((registryPage()?.number ?? 1) - 1)">
+          <button type="button" [disabled]="savingEntry() || loadingRegistry() || registryPage()?.first !== false" (click)="loadRegistry((registryPage()?.number ?? 1) - 1)">
             Înapoi
           </button>
           <span>Pagina {{ (registryPage()?.number ?? 0) + 1 }} / {{ registryPage()?.totalPages || 1 }}</span>
-          <button type="button" [disabled]="loadingRegistry() || registryPage()?.last !== false" (click)="loadRegistry((registryPage()?.number ?? 0) + 1)">
+          <button type="button" [disabled]="savingEntry() || loadingRegistry() || registryPage()?.last !== false" (click)="loadRegistry((registryPage()?.number ?? 0) + 1)">
             Înainte
           </button>
         </div>
@@ -280,12 +310,13 @@
                 @for (column of registryColumns; track column.key) {
                   <th>{{ column.label }}</th>
                 }
+                <th scope="col">Acțiuni</th>
               </tr>
             </thead>
             <tbody>
               @if (loadingRegistry() && !registryPage()) {
                 <tr>
-                  <td [attr.colspan]="registryColumns.length">Se încarcă…</td>
+                  <td [attr.colspan]="registryColumns.length + 1">Se încarcă…</td>
                 </tr>
               } @else {
                 @for (row of registryPage()?.content ?? []; track row.id) {
@@ -293,10 +324,21 @@
                     @for (column of registryColumns; track column.key) {
                       <td>{{ getCellValue(row, column.key) }}</td>
                     }
+                    <td>
+                      <div class="row-actions">
+                        @if (row.archivedAt) {
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingRegistry() || generating()" (click)="restoreEntry('registry', row)">Restaurează</button>
+                        } @else {
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingRegistry() || generating()" (click)="editEntry('registry', row)">Editează</button>
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingRegistry() || generating()" (click)="archiveEntry('registry', row)">Arhivează</button>
+                        }
+                        <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingRegistry() || generating()" (click)="openHistory('registry', row)">Istoric</button>
+                      </div>
+                    </td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td [attr.colspan]="registryColumns.length">Momentan, registrul nu conține înregistrări.</td>
+                    <td [attr.colspan]="registryColumns.length + 1">{{ archivedTables()['registry'] ? 'Arhiva este goală.' : 'Momentan, registrul nu conține înregistrări.' }}</td>
                   </tr>
                 }
               }
@@ -312,7 +354,13 @@
             <p>{{ workOutcomesPage()?.totalElements ?? 0 }} înregistrări</p>
           </div>
           <div class="table-actions">
-            <button class="secondary-button" type="button" [disabled]="loadingWorkOutcomes()" (click)="loadWorkOutcomes(workOutcomesPage()?.number ?? 'last')">
+            <button class="secondary-button" type="button"
+                    [disabled]="savingEntry() || loadingWorkOutcomes() || exportingTable() !== null"
+                    [attr.aria-pressed]="archivedTables()['work-outcomes'] === true"
+                    (click)="toggleArchive('work-outcomes')">
+              Arhivă
+            </button>
+            <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingWorkOutcomes()" (click)="loadWorkOutcomes(workOutcomesPage()?.number ?? 'last')">
               Reîncarcă
             </button>
             <button class="secondary-button" type="button" [disabled]="exportingTable() !== null" (click)="exportWorkOutcomes()">
@@ -322,11 +370,11 @@
         </div>
 
         <div class="pagination">
-          <button type="button" [disabled]="loadingWorkOutcomes() || workOutcomesPage()?.first !== false" (click)="loadWorkOutcomes((workOutcomesPage()?.number ?? 1) - 1)">
+          <button type="button" [disabled]="savingEntry() || loadingWorkOutcomes() || workOutcomesPage()?.first !== false" (click)="loadWorkOutcomes((workOutcomesPage()?.number ?? 1) - 1)">
             Înapoi
           </button>
           <span>Pagina {{ (workOutcomesPage()?.number ?? 0) + 1 }} / {{ workOutcomesPage()?.totalPages || 1 }}</span>
-          <button type="button" [disabled]="loadingWorkOutcomes() || workOutcomesPage()?.last !== false" (click)="loadWorkOutcomes((workOutcomesPage()?.number ?? 0) + 1)">
+          <button type="button" [disabled]="savingEntry() || loadingWorkOutcomes() || workOutcomesPage()?.last !== false" (click)="loadWorkOutcomes((workOutcomesPage()?.number ?? 0) + 1)">
             Înainte
           </button>
         </div>
@@ -338,12 +386,13 @@
                 @for (column of workOutcomeColumns; track column.key) {
                   <th>{{ column.label }}</th>
                 }
+                <th scope="col">Acțiuni</th>
               </tr>
             </thead>
             <tbody>
               @if (loadingWorkOutcomes() && !workOutcomesPage()) {
                 <tr>
-                  <td [attr.colspan]="workOutcomeColumns.length">Se încarcă…</td>
+                  <td [attr.colspan]="workOutcomeColumns.length + 1">Se încarcă…</td>
                 </tr>
               } @else {
                 @for (row of workOutcomesPage()?.content ?? []; track row.id) {
@@ -351,10 +400,21 @@
                     @for (column of workOutcomeColumns; track column.key) {
                       <td>{{ getCellValue(row, column.key) }}</td>
                     }
+                    <td>
+                      <div class="row-actions">
+                        @if (row.archivedAt) {
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingWorkOutcomes() || generating()" (click)="restoreEntry('work-outcomes', row)">Restaurează</button>
+                        } @else {
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingWorkOutcomes() || generating()" (click)="editEntry('work-outcomes', row)">Editează</button>
+                          <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingWorkOutcomes() || generating()" (click)="archiveEntry('work-outcomes', row)">Arhivează</button>
+                        }
+                        <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingWorkOutcomes() || generating()" (click)="openHistory('work-outcomes', row)">Istoric</button>
+                      </div>
+                    </td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td [attr.colspan]="workOutcomeColumns.length">Momentan, registrul lucrărilor realizate și respinse nu conține înregistrări.</td>
+                    <td [attr.colspan]="workOutcomeColumns.length + 1">{{ archivedTables()['work-outcomes'] ? 'Arhiva este goală.' : 'Momentan, registrul lucrărilor realizate și respinse nu conține înregistrări.' }}</td>
                   </tr>
                 }
               }
@@ -365,3 +425,86 @@
     </div>
   </section>
 </main>
+
+<dialog #entryDialog class="entry-dialog" aria-labelledby="entry-editor-title"
+        (cancel)="cancelEntryEditor($event)" (close)="entryEdit.set(null)">
+  @if (entryEdit(); as edit) {
+    <form [formGroup]="entryForm" (ngSubmit)="saveEntry()">
+      <h2 id="entry-editor-title">Editează înregistrarea {{ edit.reference }}</h2>
+      @if (entryError()) {
+        <div class="alert alert-error" role="alert">{{ entryError() }}</div>
+      }
+      <fieldset [disabled]="savingEntry()" class="entry-fields">
+        @for (field of edit.fields; track field.key) {
+          <label>
+            <span>{{ field.label }}</span>
+            @if (field.date) {
+              <input type="date" [formControlName]="field.key"
+                     [attr.min]="edit.year ? edit.year + '-01-01' : null"
+                     [attr.max]="edit.year ? edit.year + '-12-31' : null" />
+            } @else {
+              <textarea rows="2" [formControlName]="field.key" [attr.maxlength]="field.maxLength"></textarea>
+            }
+          </label>
+        }
+      </fieldset>
+      <div class="row-actions">
+        <button class="secondary-button" type="button" [disabled]="savingEntry()" (click)="closeEntryEditor()">Anulează</button>
+        <button class="primary-button" type="submit" [disabled]="savingEntry()">{{ savingEntry() ? 'Se salvează…' : 'Salvează' }}</button>
+      </div>
+    </form>
+  }
+</dialog>
+
+<dialog #historyDialog class="entry-dialog" aria-labelledby="entry-history-title"
+        (cancel)="cancelEntryEditor($event, loadingHistory())" (close)="historyEntry.set(null)">
+  @if (historyEntry(); as entry) {
+    <h2 id="entry-history-title">Istoric · {{ entry.reference }}</h2>
+    @if (historyError() || entryError()) {
+      <p class="alert alert-error" role="alert">{{ historyError() || entryError() }}</p>
+    }
+    @if (loadingHistory()) {
+      <p role="status">Se încarcă istoricul…</p>
+    }
+    @if (historyPage(); as page) {
+      @if (page.content.length === 0) {
+        <p>Nu există versiuni anterioare.</p>
+      } @else {
+        <label>
+          <span>Versiune păstrată la</span>
+          <select #version [disabled]="loadingHistory() || savingEntry()"
+                  [value]="selectedRevision()?.id"
+                  (change)="selectedRevision.set(page.content[version.selectedIndex])">
+            @for (revision of page.content; track revision.id) {
+              <option [value]="revision.id">{{ revision.savedAt | date:'dd.MM.yyyy HH:mm:ss' }} · #{{ revision.id }}</option>
+            }
+          </select>
+        </label>
+        @if (page.totalPages > 1) {
+          <div class="pagination">
+            <button type="button" [disabled]="page.first || loadingHistory() || savingEntry()" (click)="loadHistory(page.number - 1)">Înapoi</button>
+            <span>Pagina {{ page.number + 1 }} / {{ page.totalPages }}</span>
+            <button type="button" [disabled]="page.last || loadingHistory() || savingEntry()" (click)="loadHistory(page.number + 1)">Înainte</button>
+          </div>
+        }
+        @if (selectedRevision(); as revision) {
+          <dl class="revision-fields">
+            @for (field of entry.fields; track field.key) {
+              <dt>{{ field.label }}</dt>
+              <dd>{{ revision.fields[field.key] || '–' }}</dd>
+            }
+          </dl>
+          @if (entry.archived) {
+            <p>Restaurează înregistrarea din arhivă pentru a reveni la această versiune.</p>
+          }
+        }
+      }
+    }
+    <div class="row-actions">
+      <button class="secondary-button" type="button" [disabled]="savingEntry() || loadingHistory()" (click)="closeHistory()">Închide</button>
+      @if (!entry.archived && selectedRevision()) {
+        <button class="primary-button" type="button" [disabled]="savingEntry() || loadingHistory()" (click)="restoreRevision()">Revino la versiune</button>
+      }
+    </div>
+  }
+</dialog>

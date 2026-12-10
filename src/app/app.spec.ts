@@ -155,6 +155,129 @@ describe('App', () => {
     http.verify();
   });
 
+  it('edits an outcome and returns to a valid page after archiving its last row', () => {
+    const fixture = TestBed.createComponent(App);
+    const http = TestBed.inject(HttpTestingController);
+    const api = 'http://localhost:8080/api/stored-data';
+    const outcomeUrl = `${api}/work-outcomes`;
+    const outcome = { id: 21, registryNumber: 21, registryYear: 2026, registrationDate: '2026-01-02' };
+    const firstPage = { size: 20, totalElements: 21, totalPages: 2, number: 0 };
+    const lastPage = { ...firstPage, number: 1 };
+
+    fixture.detectChanges();
+    for (const route of ['borderou', 'registry']) {
+      http.expectOne(({ url }) => url === `${api}/${route}`).flush({
+        content: [],
+        page: { ...firstPage, totalElements: 0, totalPages: 0 },
+      });
+    }
+    http.expectOne(({ url }) => url === outcomeUrl).flush({ content: [], page: firstPage });
+    http.expectOne(({ url }) => url === outcomeUrl).flush({ content: [outcome], page: lastPage });
+    fixture.detectChanges();
+
+    const section = fixture.nativeElement.querySelector('.tables-column .panel:last-child') as HTMLElement;
+    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    // jsdom does not implement the modal dialog methods.
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => {
+      dialog.open = false;
+      dialog.dispatchEvent(new Event('close'));
+    };
+    section.querySelector<HTMLButtonElement>('.row-actions button:first-child')?.click();
+    fixture.detectChanges();
+    expect(dialog.open).toBe(true);
+    const decisionLabel = Array.from(dialog.querySelectorAll('label'))
+      .find((label) => label.textContent?.includes('Decizia OCPI/ANCPI'));
+    const decision = decisionLabel?.querySelector('textarea') as HTMLTextAreaElement;
+    decision.value = 'Admis';
+    decision.dispatchEvent(new Event('input'));
+    dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    const update = http.expectOne({ method: 'PUT', url: `${outcomeUrl}/21` });
+    expect(update.request.body).toMatchObject({ registrationDate: '2026-01-02', ocpiDecision: 'Admis' });
+    expect(update.request.body).not.toHaveProperty('registryNumber');
+    update.flush({ ...outcome, ocpiDecision: 'Admis' });
+    http.expectOne(({ url }) => url === outcomeUrl).flush({
+      content: [{ ...outcome, ocpiDecision: 'Admis' }],
+      page: lastPage,
+    });
+    fixture.detectChanges();
+    expect(section.textContent).toContain('Admis');
+    expect(dialog.open).toBe(false);
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    try {
+      const archiveButton = Array.from(section.querySelectorAll<HTMLButtonElement>('.row-actions button'))
+        .find((button) => button.textContent?.trim() === 'Arhivează')!;
+      archiveButton.click();
+      http.expectNone({ method: 'POST', url: `${outcomeUrl}/21/archive` });
+      archiveButton.click();
+      http.expectOne({ method: 'POST', url: `${outcomeUrl}/21/archive` })
+        .flush(null, { status: 204, statusText: 'No Content' });
+      const emptyPage = http.expectOne(({ url }) => url === outcomeUrl);
+      expect(emptyPage.request.params.get('page')).toBe('1');
+      emptyPage.flush({ content: [], page: { ...lastPage, totalElements: 20, totalPages: 1 } });
+      const previousPage = http.expectOne(({ url }) => url === outcomeUrl);
+      expect(previousPage.request.params.get('page')).toBe('0');
+      previousPage.flush({
+        content: [{ ...outcome, id: 20, registryNumber: 20 }],
+        page: { ...firstPage, totalElements: 20, totalPages: 1 },
+      });
+      fixture.detectChanges();
+      expect(section.textContent).toContain('Pagina 1 / 1');
+
+      const archiveToggle = section.querySelector<HTMLButtonElement>('[aria-pressed]')!;
+      archiveToggle.click();
+      const archivedPage = http.expectOne(({ url }) => url === outcomeUrl);
+      expect(archivedPage.request.params.get('archived')).toBe('true');
+      const singleRowPage = { ...firstPage, totalElements: 1, totalPages: 1 };
+      archivedPage.flush({
+        content: [{ ...outcome, archivedAt: '2026-03-01T10:00:00Z' }],
+        page: singleRowPage,
+      });
+      fixture.detectChanges();
+      const restoreButton = section.querySelector<HTMLButtonElement>('.row-actions button:first-child')!;
+      expect(restoreButton.textContent).toContain('Restaurează');
+      restoreButton.click();
+      http.expectOne({ method: 'POST', url: `${outcomeUrl}/21/restore` })
+        .flush(null, { status: 204, statusText: 'No Content' });
+      http.expectOne(({ url }) => url === outcomeUrl).flush({
+        content: [], page: { ...singleRowPage, totalElements: 0, totalPages: 0 },
+      });
+      fixture.detectChanges();
+      expect(section.textContent).toContain('Arhiva este goală.');
+
+      archiveToggle.click();
+      http.expectOne(({ url }) => url === outcomeUrl)
+        .flush({ content: [{ ...outcome, ocpiDecision: 'Admis' }], page: singleRowPage });
+      fixture.detectChanges();
+      const history = fixture.nativeElement.querySelector('[aria-labelledby="entry-history-title"]') as HTMLDialogElement;
+      history.showModal = () => { history.open = true; };
+      history.close = () => {
+        history.open = false;
+        history.dispatchEvent(new Event('close'));
+      };
+      section.querySelector<HTMLButtonElement>('.row-actions button:last-child')?.click();
+      const historyUrl = `${outcomeUrl}/21/history`;
+      http.expectOne(({ url }) => url === historyUrl).flush({
+        content: [{ id: 8, savedAt: '2026-03-01T10:00:00Z', fields: { ocpiDecision: 'Respins' } }],
+        page: singleRowPage,
+      });
+      fixture.detectChanges();
+      expect(history.textContent).toContain('Respins');
+      history.querySelector<HTMLButtonElement>('.primary-button')?.click();
+      http.expectOne({ method: 'POST', url: `${historyUrl}/8/restore` })
+        .flush(null, { status: 204, statusText: 'No Content' });
+      http.expectOne(({ url }) => url === outcomeUrl)
+        .flush({ content: [{ ...outcome, ocpiDecision: 'Respins' }], page: singleRowPage });
+      fixture.detectChanges();
+      expect(history.open).toBe(false);
+      expect(section.textContent).toContain('Respins');
+      http.verify();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('exports all pages of the selected table in display order', async () => {
     const fixture = TestBed.createComponent(App);
     const http = TestBed.inject(HttpTestingController);

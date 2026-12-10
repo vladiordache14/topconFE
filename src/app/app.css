@@ -318,3 +318,39 @@ tbody tr:last-child td {
     grid-template-columns: 1fr;
   }
 }
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.table-actions [aria-pressed="true"] {
+  background: #dcece3;
+}
+
+.revision-fields dd {
+  margin: 0 0 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.entry-dialog {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  border: 1px solid #cbd5e1;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+}
+
+.entry-dialog::backdrop {
+  background: rgb(15 23 42 / 45%);
+}
+
+.entry-fields {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0;
+  border: 0;
+}

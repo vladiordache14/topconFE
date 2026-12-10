@@ -38,6 +38,7 @@ type StoredPage<T> = { content: T[] } & (PageMetadata | { page: PageMetadata });
 
 export interface BorderouEntry {
   id: number;
+  archivedAt: string | null;
   entryNumber: number;
   obligationIndex: number;
   borderouReference: string | null;
@@ -50,6 +51,7 @@ export interface BorderouEntry {
 
 export interface RegistryEntry {
   id: number;
+  archivedAt: string | null;
   registryNumber: number | null;
   registrationDate: string;
   obligations: string;
@@ -63,7 +65,9 @@ export interface RegistryEntry {
 
 export interface WorkOutcomeRegistryEntry {
   id: number;
+  archivedAt: string | null;
   registryYear: number;
+  registrationDate: string | null;
   registryNumber: number;
   workDecision: string;
   ocpiRegistration: string;
@@ -71,6 +75,14 @@ export interface WorkOutcomeRegistryEntry {
   contractInfo: string;
   ocpiDecision: string;
   observations: string;
+}
+
+export type StoredTable = 'borderou' | 'registry' | 'work-outcomes';
+
+export interface EntryRevision {
+  id: number;
+  savedAt: string;
+  fields: Record<string, string | null>;
 }
 
 export interface GeneratedZip {
@@ -92,16 +104,36 @@ export class TopconApiService {
     });
   }
 
-  getBorderou(page: number, size: number): Observable<PageResponse<BorderouEntry>> {
-    return this.getStoredPage('borderou', page, size, ['entryNumber,asc', 'obligationIndex,asc', 'id,asc']);
+  getBorderou(page: number, size: number, archived = false): Observable<PageResponse<BorderouEntry>> {
+    return this.getStoredPage('borderou', page, size, ['entryNumber,asc', 'obligationIndex,asc', 'id,asc'], archived);
   }
 
-  getRegistry(page: number | 'last', size: number): Observable<PageResponse<RegistryEntry>> {
-    return this.getStoredPage('registry', page, size, ['registryNumber,asc', 'id,asc']);
+  getRegistry(page: number | 'last', size: number, archived = false): Observable<PageResponse<RegistryEntry>> {
+    return this.getStoredPage('registry', page, size, ['registryNumber,asc', 'id,asc'], archived);
   }
 
-  getWorkOutcomes(page: number | 'last', size: number): Observable<PageResponse<WorkOutcomeRegistryEntry>> {
-    return this.getStoredPage('work-outcomes', page, size, ['registryYear,asc', 'registryNumber,asc']);
+  getWorkOutcomes(page: number | 'last', size: number, archived = false): Observable<PageResponse<WorkOutcomeRegistryEntry>> {
+    return this.getStoredPage('work-outcomes', page, size, ['registryYear,asc', 'registryNumber,asc'], archived);
+  }
+
+  updateEntry(table: StoredTable, id: number, fields: Record<string, string | null>): Observable<void> {
+    return this.http.put<void>(`${this.apiUrl}/stored-data/${table}/${id}`, fields);
+  }
+
+  archiveEntry(table: StoredTable, id: number): Observable<void> {
+    return this.http.post<void>(`${this.apiUrl}/stored-data/${table}/${id}/archive`, null);
+  }
+
+  restoreEntry(table: StoredTable, id: number): Observable<void> {
+    return this.http.post<void>(`${this.apiUrl}/stored-data/${table}/${id}/restore`, null);
+  }
+
+  getEntryHistory(table: StoredTable, id: number, page: number): Observable<PageResponse<EntryRevision>> {
+    return this.getStoredPage(`${table}/${id}/history`, page, 10, ['id,desc']);
+  }
+
+  restoreRevision(table: StoredTable, id: number, revisionId: number): Observable<void> {
+    return this.http.post<void>(`${this.apiUrl}/stored-data/${table}/${id}/history/${revisionId}/restore`, null);
   }
 
   toGeneratedZip(response: HttpResponse<Blob>): GeneratedZip {
@@ -112,16 +144,16 @@ export class TopconApiService {
     };
   }
 
-  private getStoredPage<T>(path: string, page: number | 'last', size: number, sort: string[]): Observable<PageResponse<T>> {
+  private getStoredPage<T>(path: string, page: number | 'last', size: number, sort: string[], archived = false): Observable<PageResponse<T>> {
     if (page === 'last') {
-      return this.getStoredPage<T>(path, 0, size, sort).pipe(
+      return this.getStoredPage<T>(path, 0, size, sort, archived).pipe(
         switchMap((firstPage) => firstPage.last
           ? of(firstPage)
-          : this.getStoredPage<T>(path, firstPage.totalPages - 1, size, sort)),
+          : this.getStoredPage<T>(path, firstPage.totalPages - 1, size, sort, archived)),
       );
     }
 
-    const params = new HttpParams({ fromObject: { page, size, sort } });
+    const params = new HttpParams({ fromObject: { page, size, sort, ...(archived ? { archived } : {}) } });
     return this.http.get<StoredPage<T>>(`${this.apiUrl}/stored-data/${path}`, { params }).pipe(
       map((response) => {
         const metadata = 'page' in response ? response.page : response;

@@ -1,15 +1,17 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnInit, viewChild, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { EMPTY, Observable, expand, finalize, reduce } from 'rxjs';
+import { EMPTY, Observable, expand, finalize, of, reduce, switchMap } from 'rxjs';
 import {
   BorderouEntry,
   DocumentRequest,
   DocumentType,
+  EntryRevision,
   PageResponse,
   PartyType,
   RegistryEntry,
+  StoredTable,
   TopconApiService,
   WorkOutcomeRegistryEntry,
 } from './topcon-api.service';
@@ -17,6 +19,24 @@ import {
 interface DocumentOption {
   value: DocumentType;
   label: string;
+}
+
+interface EntryField {
+  key: string;
+  label: string;
+  maxLength?: number;
+  date?: boolean;
+}
+
+type StoredEntry = BorderouEntry | RegistryEntry | WorkOutcomeRegistryEntry;
+
+interface EntryEdit {
+  table: StoredTable;
+  id: number;
+  reference: string;
+  fields: EntryField[];
+  year?: number;
+  archived?: boolean;
 }
 
 @Component({
@@ -75,6 +95,49 @@ export class App implements OnInit {
     { key: 'ocpiDecision', label: 'Decizia OCPI/ANCPI' },
     { key: 'observations', label: 'Observații' },
   ];
+
+  readonly entryDialog = viewChild.required<ElementRef<HTMLDialogElement>>('entryDialog');
+  readonly entryEdit = signal<EntryEdit | null>(null);
+  readonly historyDialog = viewChild.required<ElementRef<HTMLDialogElement>>('historyDialog');
+  readonly historyEntry = signal<EntryEdit | null>(null);
+  readonly historyPage = signal<PageResponse<EntryRevision> | null>(null);
+  readonly selectedRevision = signal<EntryRevision | null>(null);
+  readonly loadingHistory = signal(false);
+  readonly historyError = signal('');
+  readonly archivedTables = signal<Partial<Record<StoredTable, boolean>>>({});
+  readonly entryForm = this.fb.nonNullable.record<string>({});
+  readonly savingEntry = signal(false);
+  readonly entryError = signal('');
+  readonly entryStatus = signal('');
+
+  private readonly entryFields: Record<StoredTable, EntryField[]> = {
+    borderou: [
+      { key: 'createdDate', label: 'Data creării', date: true },
+      { key: 'entityName', label: 'Entitate', maxLength: 255 },
+      { key: 'obligation', label: 'Obligație', maxLength: 4000 },
+      { key: 'documentInfo', label: 'Document', maxLength: 255 },
+      { key: 'paymentInfo', label: 'Plată', maxLength: 255 },
+    ],
+    registry: [
+      { key: 'registrationDate', label: 'Data înregistrării', date: true },
+      { key: 'entityName', label: 'Entitate', maxLength: 255 },
+      { key: 'obligations', label: 'Obligații', maxLength: 4000 },
+      { key: 'providerInfo', label: 'Prestator', maxLength: 1000 },
+      { key: 'contractInfo', label: 'Contract', maxLength: 1000 },
+      { key: 'cadastralBookInfo', label: 'Carte funciară', maxLength: 255 },
+      { key: 'invoiceInfo', label: 'Factură', maxLength: 255 },
+      { key: 'observations', label: 'Observații', maxLength: 255 },
+    ],
+    'work-outcomes': [
+      { key: 'registrationDate', label: 'Data înregistrării', date: true },
+      { key: 'workDecision', label: 'Decizia asupra lucrării', maxLength: 255 },
+      { key: 'ocpiRegistration', label: 'Nr. înregistrare OCPI/ANCPI', maxLength: 255 },
+      { key: 'obligations', label: 'Tipul lucrării', maxLength: 4000 },
+      { key: 'contractInfo', label: 'Contract de servicii', maxLength: 1000 },
+      { key: 'ocpiDecision', label: 'Decizia OCPI/ANCPI', maxLength: 255 },
+      { key: 'observations', label: 'Observații', maxLength: 255 },
+    ],
+  };
 
   readonly form = this.fb.nonNullable.group({
     partyType: this.fb.nonNullable.control<PartyType>('LEGAL_ENTITY'),
@@ -214,8 +277,9 @@ export class App implements OnInit {
     if (this.loadingBorderou()) {
       return;
     }
+    const archived = this.archivedTables()['borderou'] === true;
     this.loadingBorderou.set(true);
-    this.api.getBorderou(page, this.pageSize).pipe(
+    this.loadExistingPage((number) => this.api.getBorderou(number, this.pageSize, archived), page).pipe(
       finalize(() => this.loadingBorderou.set(false)),
     ).subscribe({
       next: (response) => this.borderouPage.set(response),
@@ -227,8 +291,12 @@ export class App implements OnInit {
     if (this.loadingRegistry()) {
       return;
     }
+    const archived = this.archivedTables()['registry'] === true;
     this.loadingRegistry.set(true);
-    this.api.getRegistry(page, this.pageSize).pipe(
+    const request = page === 'last'
+      ? this.api.getRegistry(page, this.pageSize, archived)
+      : this.loadExistingPage((number) => this.api.getRegistry(number, this.pageSize, archived), page);
+    request.pipe(
       finalize(() => this.loadingRegistry.set(false)),
     ).subscribe({
       next: (response) => this.registryPage.set(response),
@@ -240,13 +308,187 @@ export class App implements OnInit {
     if (this.loadingWorkOutcomes()) {
       return;
     }
+    const archived = this.archivedTables()['work-outcomes'] === true;
     this.loadingWorkOutcomes.set(true);
-    this.api.getWorkOutcomes(page, this.pageSize).pipe(
+    const request = page === 'last'
+      ? this.api.getWorkOutcomes(page, this.pageSize, archived)
+      : this.loadExistingPage((number) => this.api.getWorkOutcomes(number, this.pageSize, archived), page);
+    request.pipe(
       finalize(() => this.loadingWorkOutcomes.set(false)),
     ).subscribe({
       next: (response) => this.workOutcomesPage.set(response),
       error: () => this.errorMessage.set('Registrul lucrărilor realizate și respinse nu a putut fi încărcat.'),
     });
+  }
+
+  editEntry(table: StoredTable, row: StoredEntry): void {
+    this.clearEntryMessages();
+    for (const key of Object.keys(this.entryForm.controls)) {
+      this.entryForm.removeControl(key);
+    }
+    const fields = this.entryFields[table];
+    const values: Record<string, string | number | null> = { ...row };
+    for (const field of fields) {
+      this.entryForm.addControl(field.key, this.fb.nonNullable.control(String(values[field.key] ?? '')));
+    }
+    this.entryEdit.set({
+      table,
+      id: row.id,
+      fields,
+      reference: this.entryReference(row),
+      year: 'registryYear' in row ? row.registryYear : undefined,
+    });
+    this.entryDialog().nativeElement.showModal();
+  }
+
+  saveEntry(): void {
+    const edit = this.entryEdit();
+    if (!edit || this.savingEntry()) {
+      return;
+    }
+    const fields = this.entryForm.getRawValue();
+    if (edit.year && fields['registrationDate'] && !fields['registrationDate'].startsWith(`${edit.year}-`)) {
+      this.entryError.set(`Data înregistrării trebuie să fie din anul ${edit.year}.`);
+      return;
+    }
+    const payload = Object.fromEntries(edit.fields.map(({ key, date }) => [
+      key, date && !fields[key] ? null : fields[key],
+    ]));
+    this.mutateEntry(edit.table, this.api.updateEntry(edit.table, edit.id, payload),
+      'Înregistrarea a fost salvată.', () => this.closeEntryEditor());
+  }
+
+  toggleArchive(table: StoredTable): void {
+    this.clearEntryMessages();
+    this.archivedTables.update((tables) => ({ ...tables, [table]: !tables[table] }));
+    switch (table) {
+      case 'borderou': this.borderouPage.set(null); break;
+      case 'registry': this.registryPage.set(null); break;
+      case 'work-outcomes': this.workOutcomesPage.set(null); break;
+    }
+    this.reloadEntryTable(table);
+  }
+
+  archiveEntry(table: StoredTable, row: StoredEntry): void {
+    if (window.confirm(`Arhivezi înregistrarea ${this.entryReference(row)}?`)) {
+      this.mutateEntry(table, this.api.archiveEntry(table, row.id), 'Înregistrarea a fost arhivată.');
+    }
+  }
+
+  restoreEntry(table: StoredTable, row: StoredEntry): void {
+    this.mutateEntry(table, this.api.restoreEntry(table, row.id), 'Înregistrarea a fost restaurată.');
+  }
+
+  openHistory(table: StoredTable, row: StoredEntry): void {
+    this.clearEntryMessages();
+    this.historyPage.set(null);
+    this.selectedRevision.set(null);
+    this.historyEntry.set({
+      table,
+      id: row.id,
+      reference: this.entryReference(row),
+      fields: this.entryFields[table],
+      archived: !!row.archivedAt,
+    });
+    this.historyDialog().nativeElement.showModal();
+    this.loadHistory(0);
+  }
+
+  loadHistory(page: number): void {
+    const entry = this.historyEntry();
+    if (!entry || this.loadingHistory()) {
+      return;
+    }
+    this.loadingHistory.set(true);
+    this.historyError.set('');
+    this.api.getEntryHistory(entry.table, entry.id, page).pipe(
+      finalize(() => this.loadingHistory.set(false)),
+    ).subscribe({
+      next: (response) => {
+        this.historyPage.set(response);
+        this.selectedRevision.set(response.content[0] ?? null);
+      },
+      error: () => this.historyError.set('Istoricul nu a putut fi încărcat.'),
+    });
+  }
+
+  closeHistory(): void {
+    this.historyDialog().nativeElement.close();
+  }
+
+  restoreRevision(): void {
+    const entry = this.historyEntry();
+    const revision = this.selectedRevision();
+    if (!entry || !revision || entry.archived || this.savingEntry()) {
+      return;
+    }
+    if (window.confirm('Revii la versiunea selectată? Valorile actuale vor rămâne în istoric.')) {
+      this.mutateEntry(entry.table, this.api.restoreRevision(entry.table, entry.id, revision.id),
+        'Versiunea a fost restaurată.', () => this.closeHistory());
+    }
+  }
+
+  closeEntryEditor(): void {
+    this.entryDialog().nativeElement.close();
+  }
+
+  cancelEntryEditor(event: Event, loading = false): void {
+    if (this.savingEntry() || loading) {
+      event.preventDefault();
+    }
+  }
+
+  private entryReference(row: StoredEntry): string {
+    if ('borderouReference' in row) {
+      return String(row.borderouReference ?? row.entryNumber ?? row.id);
+    }
+    return 'registryYear' in row
+      ? `${row.registryNumber}/${row.registryYear}`
+      : String(row.registryNumber ?? row.id);
+  }
+
+  private clearEntryMessages(): void {
+    this.entryError.set('');
+    this.entryStatus.set('');
+  }
+
+  private mutateEntry(table: StoredTable, request: Observable<void>, message: string, onSuccess?: () => void): void {
+    this.clearEntryMessages();
+    this.savingEntry.set(true);
+    request.pipe(finalize(() => this.savingEntry.set(false))).subscribe({
+      next: () => {
+        onSuccess?.();
+        this.entryStatus.set(message);
+        this.reloadEntryTable(table);
+      },
+      error: (error) => this.entryError.set(error.status === 404
+        ? 'Înregistrarea sau versiunea nu mai există. Reîncarcă tabelul.'
+        : error.status === 409
+          ? 'Înregistrarea este arhivată. Restaureaz-o înainte de editare.'
+          : 'Modificarea nu a putut fi salvată.'),
+    });
+  }
+
+  private reloadEntryTable(table: StoredTable): void {
+    switch (table) {
+      case 'borderou':
+        this.loadBorderou(this.borderouPage()?.number ?? 0);
+        break;
+      case 'registry':
+        this.loadRegistry(this.registryPage()?.number ?? 0);
+        break;
+      case 'work-outcomes':
+        this.loadWorkOutcomes(this.workOutcomesPage()?.number ?? 0);
+        break;
+    }
+  }
+
+  private loadExistingPage<T>(fetchPage: (page: number) => Observable<PageResponse<T>>, page: number): Observable<PageResponse<T>> {
+    return fetchPage(page).pipe(switchMap((response) =>
+      page > 0 && page >= response.totalPages
+        ? this.loadExistingPage(fetchPage, Math.max(0, response.totalPages - 1))
+        : of(response),
+    ));
   }
 
   getCellValue<T extends object>(row: T, key: keyof T): string {
@@ -255,16 +497,16 @@ export class App implements OnInit {
   }
 
   exportBorderou(): void {
-    this.exportTable('borderou', this.borderouColumns, (page) => this.api.getBorderou(page, this.pageSize));
+    this.exportTable('borderou', this.borderouColumns, (page) => this.api.getBorderou(page, this.pageSize, this.archivedTables()['borderou']));
   }
 
   exportRegistry(): void {
-    this.exportTable('registru-lucrari', this.registryColumns, (page) => this.api.getRegistry(page, this.pageSize));
+    this.exportTable('registru-lucrari', this.registryColumns, (page) => this.api.getRegistry(page, this.pageSize, this.archivedTables()['registry']));
   }
 
   exportWorkOutcomes(): void {
     this.exportTable('lucrari-realizate-si-respinse', this.workOutcomeColumns, (page) =>
-      this.api.getWorkOutcomes(page, this.pageSize),
+      this.api.getWorkOutcomes(page, this.pageSize, this.archivedTables()['work-outcomes']),
     );
   }
 
